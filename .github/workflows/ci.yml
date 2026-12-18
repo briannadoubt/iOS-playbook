@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: ["master"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  docs:
+    name: Check local Markdown links
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          persist-credentials: false
+      - run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from urllib.parse import urlsplit, unquote
+          import re
+          pages = list(Path(".").rglob("*.md"))
+          if not pages:
+              raise SystemExit("No Markdown documents found")
+          missing = []
+          for page in pages:
+              body = page.read_text(encoding="utf-8")
+              body = re.sub(r"(?ms)^\s*```.*?^\s*```[^\n]*", "", body)
+              for link in re.findall(r"!?\[[^\]\n]*\]\((<[^>]+>|[^)\n]+)\)", body):
+                  parsed = urlsplit(re.split(r'\s+["\']', link.strip("<> "), maxsplit=1)[0])
+                  if parsed.scheme or parsed.netloc or not parsed.path or parsed.path.startswith("/"):
+                      continue
+                  if not (page.parent / unquote(parsed.path)).exists():
+                      missing.append(f"{page}: {link}")
+          if missing:
+              raise SystemExit("Broken local links:\n" + "\n".join(missing))
+          print(f"Checked {len(pages)} Markdown documents")
+          PY
